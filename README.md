@@ -84,7 +84,7 @@ The host app decides where to present the inspector. A debug menu or toolbar act
 
 ### SwiftUI
 
-Use `NetworkLogView()` in an app-owned presentation. For a custom container, pass an `onClose` closure to control the close button.
+Use `NetworkLogView()` in an app-owned presentation. For both a button and a shake handler, set the same `showsNetworkLog` binding to `true` and attach a single `.fullScreenCover` to the enclosing view. For a custom container, pass an `onClose` closure to control the close button.
 
 ```swift
 import NetworkLogKit
@@ -104,7 +104,7 @@ struct DebugToolsView: View {
 
 ### UIKit
 
-Call the factory from a `UIViewController`. The returned controller presents full screen and dismisses itself when the close button is tapped.
+Call `presentInspector(from:)` from a button or your existing shake handler. Repeated calls in the same window leave the open inspector on screen, including when it has presented a share sheet. After dismissal, the next shake or button tap can open it again.
 
 ```swift
 import NetworkLogKit
@@ -112,10 +112,18 @@ import UIKit
 
 final class DebugViewController: UIViewController {
     @IBAction func showNetworkLog(_ sender: UIButton) {
-        present(NetworkLogger.shared.makeViewController(), animated: true)
+        NetworkLogger.shared.presentInspector(from: self)
+    }
+
+    override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
+        super.motionEnded(motion, with: event)
+        guard motion == .motionShake else { return }
+        NetworkLogger.shared.presentInspector(from: self)
     }
 }
 ```
+
+Use `makeViewController()` when your app manages the inspector's presentation directly.
 
 ## How capture works
 
