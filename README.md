@@ -114,6 +114,8 @@ struct DebugToolsView: View {
 
 Call `presentInspector(from:)` from a button or your existing shake handler. Repeated calls in the same window leave the open inspector on screen, including when it has presented a share sheet. After dismissal, the next shake or button tap can open it again.
 
+Pass `showSourceViewControllerName: true` to set the subtitle to the visible UIKit screen's class name when the inspector opens. A repeated shake keeps the original subtitle.
+
 ```swift
 import NetworkLogKit
 import UIKit
@@ -126,7 +128,7 @@ final class DebugViewController: UIViewController {
     override func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         super.motionEnded(motion, with: event)
         guard motion == .motionShake else { return }
-        NetworkLogger.shared.presentInspector(from: self)
+        NetworkLogger.shared.presentInspector(from: self, showSourceViewControllerName: true)
     }
 }
 ```
