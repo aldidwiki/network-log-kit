@@ -4,18 +4,28 @@ import Foundation
 
 /// Captures the requests of each Alamofire session that installs this monitor.
 public final class NetworkLogger: EventMonitor, @unchecked Sendable {
+    public typealias PayloadDecoder = @Sendable (NetworkLogPayloadContext) async throws -> NetworkLogDecodedPayload?
+
     public static let shared = NetworkLogger()
     public let queue = DispatchQueue(label: "NetworkLogKit.eventMonitor", qos: .utility)
     @MainActor static let store = NetworkLogStore()
 
     /// Prints completed requests to the console when enabled. Defaults to `false`.
     public var logsToConsole: Bool {
-        get { consoleLoggingLock.withLock { isConsoleLoggingEnabled } }
-        set { consoleLoggingLock.withLock { isConsoleLoggingEnabled = newValue } }
+        get { settingsLock.withLock { isConsoleLoggingEnabled } }
+        set { settingsLock.withLock { isConsoleLoggingEnabled = newValue } }
     }
 
-    private let consoleLoggingLock = NSLock()
+    /// Set before sending requests to retain body bytes for decoding in the inspector.
+    /// Defaults to `nil`. Return `nil` or throw to display the original capture.
+    public var payloadDecoder: PayloadDecoder? {
+        get { settingsLock.withLock { configuredPayloadDecoder } }
+        set { settingsLock.withLock { configuredPayloadDecoder = newValue } }
+    }
+
+    private let settingsLock = NSLock()
     private var isConsoleLoggingEnabled = false
+    private var configuredPayloadDecoder: PayloadDecoder?
 
     private init() {}
 
@@ -32,7 +42,10 @@ public final class NetworkLogger: EventMonitor, @unchecked Sendable {
         guard request is DataRequest, starts[request.id] == nil else { return }
         let start = Start()
         starts[request.id] = start
-        let entry = NetworkLogEntry(id: request.id, date: start.date, request: urlRequest)
+        let entry = NetworkLogEntry(
+            id: request.id, date: start.date, request: urlRequest,
+            decodingRequest: payloadDecoder == nil ? nil : urlRequest
+        )
         DispatchQueue.main.async { Self.store.insert(entry) }
     }
 
@@ -42,6 +55,7 @@ public final class NetworkLogger: EventMonitor, @unchecked Sendable {
         let start = starts.removeValue(forKey: request.id)
         let seconds = request.metrics?.taskInterval.duration
             ?? start.map { ProcessInfo.processInfo.systemUptime - $0.uptime }
+        let retainsDecodingInputs = payloadDecoder != nil
         let entry = NetworkLogEntry(
             id: request.id,
             date: start?.date ?? Date(),
@@ -49,7 +63,9 @@ public final class NetworkLogger: EventMonitor, @unchecked Sendable {
             response: request.response,
             data: request.data,
             duration: seconds.map { $0 * 1_000 },
-            failure: request.response == nil ? NetworkLogEntry.Failure(error: request.error) : nil
+            failure: request.response == nil ? NetworkLogEntry.Failure(error: request.error) : nil,
+            decodingRequest: retainsDecodingInputs ? request.lastRequest : nil,
+            retainsResponseForDecoding: retainsDecodingInputs
         )
 
         DispatchQueue.main.async {
@@ -58,6 +74,14 @@ public final class NetworkLogger: EventMonitor, @unchecked Sendable {
         if logsToConsole {
             print(entry)
         }
+    }
+
+    func decodePayload(_ context: NetworkLogPayloadContext) async -> NetworkLogPayload? {
+        guard !Task.isCancelled, let payloadDecoder,
+              let decoded = try? await payloadDecoder(context), !Task.isCancelled,
+              let payload = NetworkLogPayload(decoded.data, contentType: decoded.contentType), payload.isShareable
+        else { return nil }
+        return payload
     }
 }
 
@@ -151,11 +175,19 @@ struct NetworkLogEntry: Identifiable, Encodable, CustomStringConvertible {
     let responseTimeMilliseconds: Double?
     let statusCode: Int?
     let failure: Failure?
+    let requestDecodingContext: NetworkLogPayloadContext?
+    let responseDecodingContext: NetworkLogPayloadContext?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, date, url, method, requestHeaders, requestBody, responseURL, responseHeaders
+        case responseBody, responseTimeMilliseconds, statusCode, failure
+    }
 
     init(
         id: UUID, date: Date, request: URLRequest?,
         response: HTTPURLResponse? = nil, data: Data? = nil,
-        duration: Double? = nil, failure: Failure? = nil
+        duration: Double? = nil, failure: Failure? = nil,
+        decodingRequest: URLRequest? = nil, retainsResponseForDecoding: Bool = false
     ) {
         self.id = id
         self.date = date
@@ -173,6 +205,26 @@ struct NetworkLogEntry: Identifiable, Encodable, CustomStringConvertible {
         responseTimeMilliseconds = duration
         statusCode = response?.statusCode
         self.failure = failure
+
+        requestDecodingContext = decodingRequest.flatMap { request in
+            NetworkLogPayloadContext(
+                requestID: id, direction: .request, data: request.httpBody,
+                url: request.url, method: request.httpMethod, headers: request.allHTTPHeaderFields ?? [:],
+                contentType: request.value(forHTTPHeaderField: "Content-Type")
+            )
+        }
+        responseDecodingContext = retainsResponseForDecoding ? NetworkLogPayloadContext(
+            requestID: id, direction: .response, data: data,
+            url: responseURL ?? url, method: decodingRequest?.httpMethod ?? method, headers: responseHeaders,
+            contentType: response?.value(forHTTPHeaderField: "Content-Type"), statusCode: statusCode
+        ) : nil
+    }
+
+    func decodingContext(for direction: NetworkLogDirection) -> NetworkLogPayloadContext? {
+        switch direction {
+        case .request: requestDecodingContext
+        case .response: responseDecodingContext
+        }
     }
 
     var endpoint: String {

@@ -16,6 +16,7 @@ struct NetworkPayloadView: View {
 
     let direction: NetworkLogDirection
     let payload: NetworkLogPayload
+    let isDecoded: Bool
     let back: () -> Void
     let copy: (String) -> Void
     let share: (String) -> Void
@@ -31,11 +32,12 @@ struct NetworkPayloadView: View {
     @State private var activeMatch = 0
 
     init(
-        direction: NetworkLogDirection, payload: NetworkLogPayload,
+        direction: NetworkLogDirection, payload: NetworkLogPayload, isDecoded: Bool,
         back: @escaping () -> Void, copy: @escaping (String) -> Void, share: @escaping (String) -> Void
     ) {
         self.direction = direction
         self.payload = payload
+        self.isDecoded = isDecoded
         self.back = back
         self.copy = copy
         self.share = share
@@ -51,7 +53,7 @@ struct NetworkPayloadView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            NetworkLogNavigationBar(title: direction.rawValue, backTitle: "Detail", back: back) {
+            NetworkLogNavigationBar(title: direction.title, backTitle: "Detail", back: back) {
                 HStack(spacing: 0) {
                     NetworkLogIconButton(icon: "doc.on.doc", label: "Copy payload") { copy(activeText) }
                     NetworkLogIconButton(icon: "square.and.arrow.up", label: "Share payload") { share(activeText) }
@@ -136,7 +138,7 @@ struct NetworkPayloadView: View {
             Image(systemName: "doc.text")
                 .foregroundStyle(NetworkLogStyle.secondary)
                 .accessibilityHidden(true)
-            Text(payload.metadata)
+            Text(isDecoded ? "Decoded · \(payload.metadata)" : payload.metadata)
                 .fontWeight(.medium)
             Spacer(minLength: 3)
             if query.isEmpty {

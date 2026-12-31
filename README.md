@@ -49,6 +49,35 @@ NetworkLogger.shared.logsToConsole = true
 
 Set the option back to `false` to stop console output. The monitor continues to capture requests for the inspector and export in either setting.
 
+### Decode payloads in your app
+
+Set `NetworkLogger.shared.payloadDecoder` before sending requests. The hook defaults to `nil` and applies to all sessions on the shared monitor. Your app supplies the decoding or decryption functions and owns their keys and configuration. The hook receives the captured `Data`, direction, URL, method, headers, content type, request ID, and the HTTP status when available for a response.
+
+```swift
+import Foundation
+import NetworkLogKit
+
+func configureNetworkLogDecoder(
+    decodeRequest: @escaping @Sendable (Data) async throws -> Data,
+    decodeResponse: @escaping @Sendable (Data) async throws -> Data
+) {
+    NetworkLogger.shared.payloadDecoder = { context in
+        guard context.url?.host == "api.example.com" else { return nil }
+
+        let data: Data
+        switch context.direction {
+        case .request: data = try await decodeRequest(context.data)
+        case .response: data = try await decodeResponse(context.data)
+        }
+        return NetworkLogDecodedPayload(data: data, contentType: "application/json")
+    }
+}
+```
+
+Opening a request detail automatically runs the decoder for the body cards shown there. A successful result is labeled **Decoded**, expands in place, and can be opened in the full-screen viewer. Copy and Share from the decoded body use the displayed text. The console and **Export** of the complete history use the standard captured entries.
+
+Request decoding uses the body and headers from the latest Alamofire `URLRequest`, including changes made by a request adapter. Response decoding uses the received body and response metadata. The inspector falls back to the original capture if the hook returns `nil`, throws, or returns an empty or unsupported body. Decoding can run concurrently for the request and response, so make your app's decoder safe to call concurrently. Setting the hook to `nil` restores capture without retaining extra body bytes for future requests.
+
 ## Open the inspector
 
 The host app decides where to present the inspector. A debug menu or toolbar action can open it even after requests have already finished.
@@ -120,4 +149,4 @@ The JSON export is an array of entries with IDs, ISO 8601 timestamps, request an
 
 ## Tests
 
-Run the `NetworkLogKit` scheme's tests in Xcode with an iOS simulator selected. The integration test uses a local `URLProtocol` fixture to verify that two Alamofire sessions write to the same history while the inspector is closed, and that pending entries update in place on completion.
+Run the `NetworkLogKit` scheme's tests in Xcode with an iOS simulator selected. The integration tests use a local `URLProtocol` fixture to verify shared history and pending updates, and to exercise request and response decoding with binary inputs, fallback, and the original export format.

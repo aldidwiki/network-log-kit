@@ -1,23 +1,22 @@
 import SwiftUI
 import UIKit
 
-enum NetworkLogDirection: String, Hashable {
-    case request = "Request Body"
-    case response = "Response Body"
-
-    func payload(in entry: NetworkLogEntry) -> NetworkLogPayload? {
-        switch self {
-        case .request: entry.requestBody
-        case .response: entry.responseBody
-        }
-    }
-}
-
 @MainActor
 public struct NetworkLogView: View {
     private enum Route: Hashable {
         case detail(UUID, [UUID])
-        case payload(UUID, NetworkLogDirection)
+        case payload(PayloadRoute)
+    }
+
+    private struct PayloadRoute: Hashable {
+        private let id = UUID()
+        let entryID: UUID
+        let direction: NetworkLogDirection
+        let decodedPayload: NetworkLogPayload?
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 
     private struct Share: Identifiable {
@@ -124,18 +123,21 @@ public struct NetworkLogView: View {
                 orderedIDs: orderedIDs,
                 back: pop,
                 copy: copy,
-                openPayload: { entry, direction in path.append(.payload(entry, direction)) }
+                openPayload: { entryID, direction, decodedPayload in
+                    path.append(.payload(PayloadRoute(entryID: entryID, direction: direction, decodedPayload: decodedPayload)))
+                }
             )
-        case .payload(let id, let direction):
-            if let entry = store.entries.first(where: { $0.id == id }),
-               let payload = direction.payload(in: entry) {
+        case .payload(let route):
+            if let entry = store.entries.first(where: { $0.id == route.entryID }),
+               let payload = route.decodedPayload ?? route.direction.payload(in: entry) {
                 NetworkPayloadView(
-                    direction: direction, payload: payload, back: pop, copy: copy,
+                    direction: route.direction, payload: payload, isDecoded: route.decodedPayload != nil,
+                    back: pop, copy: copy,
                     share: { sharePayload($0, named: payload.filename) }
                 )
             } else {
                 VStack {
-                    NetworkLogNavigationBar(title: direction.rawValue, backTitle: "Detail", back: pop) {
+                    NetworkLogNavigationBar(title: route.direction.title, backTitle: "Detail", back: pop) {
                         EmptyView()
                     }
                     NetworkLogUnavailableView(title: "Payload unavailable")

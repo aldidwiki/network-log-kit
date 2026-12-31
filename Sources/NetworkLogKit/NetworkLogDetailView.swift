@@ -15,12 +15,12 @@ struct NetworkLogDetailView: View {
     let orderedIDs: [UUID]
     let back: () -> Void
     let copy: (String) -> Void
-    let openPayload: (UUID, NetworkLogDirection) -> Void
+    let openPayload: (UUID, NetworkLogDirection, NetworkLogPayload?) -> Void
 
     init(
         selectedID: UUID, entries: [NetworkLogEntry], orderedIDs: [UUID],
         back: @escaping () -> Void, copy: @escaping (String) -> Void,
-        openPayload: @escaping (UUID, NetworkLogDirection) -> Void
+        openPayload: @escaping (UUID, NetworkLogDirection, NetworkLogPayload?) -> Void
     ) {
         _selectedID = State(initialValue: selectedID)
         self.entries = entries
@@ -262,23 +262,58 @@ struct NetworkLogDetailView: View {
     }
 
     private func bodyCard(_ direction: NetworkLogDirection, entry: NetworkLogEntry, isExpanded: Bool) -> some View {
-        let payload = direction.payload(in: entry)
-        return disclosure(
-            direction.rawValue, metadata: payload?.metadata, payload: payload,
-            empty: direction == .request ? "No request body" : "No response body",
-            isExpanded: isExpanded || payload == nil,
-            expand: payload?.isShareable == true ? { openPayload(entry.id, direction) } : nil
+        NetworkLogBodyCard(
+            direction: direction, entry: entry, initiallyExpanded: isExpanded, copy: copy,
+            openPayload: { openPayload(entry.id, direction, $0) }
         )
     }
 
     private func disclosure(
         _ title: String, metadata: String?, payload: NetworkLogPayload?, empty: String,
-        isExpanded: Bool, expand: (() -> Void)? = nil
+        isExpanded: Bool
     ) -> some View {
         NetworkLogDisclosure(
             title: title, metadata: metadata, payload: payload, empty: empty,
-            initiallyExpanded: isExpanded, copy: copy, expand: expand
+            initiallyExpanded: isExpanded, copy: copy, expand: nil
         )
+    }
+}
+
+@MainActor
+private struct NetworkLogBodyCard: View {
+    private struct DecodingResult {
+        let context: NetworkLogPayloadContext
+        let payload: NetworkLogPayload?
+    }
+
+    let direction: NetworkLogDirection
+    let entry: NetworkLogEntry
+    let initiallyExpanded: Bool
+    let copy: (String) -> Void
+    let openPayload: (NetworkLogPayload?) -> Void
+    @State private var decodingResult: DecodingResult?
+
+    var body: some View {
+        let context = entry.decodingContext(for: direction)
+        let decoded = decodingResult?.context == context ? decodingResult?.payload : nil
+        let payload = decoded ?? direction.payload(in: entry)
+        let metadata = decoded.map { "Decoded · \($0.metadata)" } ?? payload?.metadata
+
+        NetworkLogDisclosure(
+            title: direction.title, metadata: metadata, payload: payload,
+            empty: direction == .request ? "No request body" : "No response body",
+            initiallyExpanded: initiallyExpanded || decoded != nil || payload == nil,
+            copy: copy, expand: payload?.isShareable == true ? { openPayload(decoded) } : nil
+        )
+        .id(decoded != nil)
+        .task(id: context) {
+            guard context != decodingResult?.context else { return }
+            decodingResult = nil
+            guard let context else { return }
+            let payload = await NetworkLogger.shared.decodePayload(context)
+            guard !Task.isCancelled else { return }
+            decodingResult = DecodingResult(context: context, payload: payload)
+        }
     }
 }
 

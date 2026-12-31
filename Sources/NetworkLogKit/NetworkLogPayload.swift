@@ -1,7 +1,7 @@
 import Foundation
 
-struct NetworkLogPayload: Encodable {
-    enum Format: String, Encodable {
+struct NetworkLogPayload: Encodable, Sendable {
+    enum Format: String, Encodable, Sendable {
         case json = "JSON"
         case text = "Plain Text"
         case html = "HTML"
