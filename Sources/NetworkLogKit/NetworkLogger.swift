@@ -8,6 +8,15 @@ public final class NetworkLogger: EventMonitor, @unchecked Sendable {
     public let queue = DispatchQueue(label: "NetworkLogKit.eventMonitor", qos: .utility)
     @MainActor static let store = NetworkLogStore()
 
+    /// Prints completed requests to the console when enabled. Defaults to `false`.
+    public var logsToConsole: Bool {
+        get { consoleLoggingLock.withLock { isConsoleLoggingEnabled } }
+        set { consoleLoggingLock.withLock { isConsoleLoggingEnabled = newValue } }
+    }
+
+    private let consoleLoggingLock = NSLock()
+    private var isConsoleLoggingEnabled = false
+
     private init() {}
 
     private struct Start {
@@ -46,7 +55,9 @@ public final class NetworkLogger: EventMonitor, @unchecked Sendable {
         DispatchQueue.main.async {
             Self.store.complete(entry, replacingPending: start != nil)
         }
-        print(entry)
+        if logsToConsole {
+            print(entry)
+        }
     }
 }
 

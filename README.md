@@ -25,7 +25,13 @@ enum APIClient {
 }
 ```
 
-Send requests through `APIClient.session`. The monitor captures Alamofire data requests, including their original values in console logs, the inspector, and exports.
+Send requests through `APIClient.session`. The monitor captures Alamofire data requests and preserves their original values in the inspector and exports.
+
+Console logging is off by default. To print completed entries, including their original headers and bodies, enable it before sending requests. This setting applies to every session that uses the shared monitor.
+
+```swift
+NetworkLogger.shared.logsToConsole = true
+```
 
 ## Present with SwiftUI
 
