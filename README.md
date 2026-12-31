@@ -82,6 +82,14 @@ Request decoding uses the body and headers from the latest Alamofire `URLRequest
 
 The host app decides where to present the inspector. A debug menu or toolbar action can open it even after requests have already finished.
 
+Set `NetworkLogger.shared.additionalInfo` on the main actor to show a custom subtitle in the inspector.
+
+```swift
+NetworkLogger.shared.additionalInfo = "SplashViewController"
+```
+
+The subtitle updates while the inspector is open. An empty or whitespace-only value restores the default subtitle.
+
 ### SwiftUI
 
 Use `NetworkLogView()` in an app-owned presentation. For both a button and a shake handler, set the same `showsNetworkLog` binding to `true` and attach a single `.fullScreenCover` to the enclosing view. For a custom container, pass an `onClose` closure to control the close button.

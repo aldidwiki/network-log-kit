@@ -10,6 +10,12 @@ public final class NetworkLogger: EventMonitor, @unchecked Sendable {
     public let queue = DispatchQueue(label: "NetworkLogKit.eventMonitor", qos: .utility)
     @MainActor static let store = NetworkLogStore()
 
+    /// Overrides the inspector subtitle. Empty or whitespace-only values use the default subtitle.
+    @MainActor public var additionalInfo: String {
+        get { Self.store.additionalInfo }
+        set { Self.store.additionalInfo = newValue }
+    }
+
     /// Prints completed requests to the console when enabled. Defaults to `false`.
     public var logsToConsole: Bool {
         get { settingsLock.withLock { isConsoleLoggingEnabled } }
@@ -88,6 +94,7 @@ public final class NetworkLogger: EventMonitor, @unchecked Sendable {
 @MainActor
 final class NetworkLogStore: ObservableObject {
     @Published private(set) var entries: [NetworkLogEntry] = []
+    @Published var additionalInfo = ""
     private let limit = 200
 
     func insert(_ entry: NetworkLogEntry) {

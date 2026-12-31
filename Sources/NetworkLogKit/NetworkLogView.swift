@@ -196,7 +196,11 @@ public struct NetworkLogView: View {
                 Text("Network Log")
                     .font(.system(size: 28, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Monitor network requests & responses")
+                let additionalInfo = store.additionalInfo.trimmingCharacters(in: .whitespacesAndNewlines)
+                let subtitle = additionalInfo.isEmpty
+                    ? Text("Monitor network requests & responses")
+                    : Text(verbatim: additionalInfo)
+                subtitle
                     .font(.system(size: 14))
                     .foregroundStyle(NetworkLogStyle.secondary)
             }
