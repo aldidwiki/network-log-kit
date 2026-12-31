@@ -1,0 +1,103 @@
+name: Test and release
+
+on:
+  push:
+    tags:
+      - '**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify_tag:
+    name: Verify tag is on master
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check master history
+        id: check
+        shell: bash
+        run: |
+          tag_commit="$(git rev-parse 'HEAD^{commit}')"
+          if git merge-base --is-ancestor "$tag_commit" refs/remotes/origin/master; then
+            printf 'commit=%s\n' "$tag_commit" >> "$GITHUB_OUTPUT"
+          elif [[ $? -eq 1 ]]; then
+            echo '::notice::Skipping tag because its commit is outside master history.'
+          else
+            exit 1
+          fi
+
+  test:
+    name: Run iOS tests
+    needs: verify_tag
+    if: ${{ needs.verify_tag.outputs.commit != '' }}
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.verify_tag.outputs.commit }}
+          persist-credentials: false
+
+      - name: Test NetworkLogKit on an iPhone simulator
+        shell: bash
+        run: |
+          simulator_id="$(xcrun simctl list devices available --json | jq -er '
+            first(
+              .devices | to_entries
+              | map(select(.key | startswith("com.apple.CoreSimulator.SimRuntime.iOS-")))
+              | sort_by(.key | split("iOS-")[1] | split("-") | map(tonumber))
+              | reverse[] | .value[]
+              | select(.name | startswith("iPhone")) | .udid
+            )
+          ')"
+          xcodebuild test -scheme NetworkLogKit \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
+            -parallel-testing-enabled NO
+
+  release:
+    name: Publish GitHub release
+    needs: [verify_tag, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Create release from the tested tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+          TESTED_COMMIT: ${{ needs.verify_tag.outputs.commit }}
+        run: |
+          if [[ "$(git rev-parse 'HEAD^{commit}')" != "$TESTED_COMMIT" ]]; then
+            echo '::error::The tag no longer points to the tested commit.'
+            exit 1
+          fi
+
+          if gh release view --repo "$GITHUB_REPOSITORY" -- "$TAG_NAME" >/dev/null 2>&1; then
+            echo 'A release already exists for this tag.'
+            exit 0
+          fi
+
+          tag_type="$(git cat-file -t "refs/tags/$TAG_NAME")"
+          notes_option=--generate-notes
+          if [[ "$tag_type" == tag ]]; then
+            notes_option=--notes-from-tag
+          fi
+
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag "$notes_option" -- "$TAG_NAME"
